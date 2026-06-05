@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>MentionsExplorer</title>
+	<link rel="stylesheet" href="style.css?v=7">
+	<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+
+</head>
+
+<body>
+	<div class="app-container">
+		<header>
+			<h1>Verite Mentions Explorer</h1>
+			<div class="el-status-panel">
+				<span id="el-st-mentions" class="badge score-low el-clickable">Click to Load Mentions</span>
+				<span id="el-st-assertions" class="badge score-low el-clickable">Click to Load Assertions</span>
+			</div>
+		</header>
+
+		<div class="card controls">
+			<div class="btn-group">
+				<button id="el-btn-run" class="btn primary" disabled>Start Matching</button>
+				<button id="el-btn-options" class="btn secondary">Match Options</button>
+				<button id="el-btn-sources" class="btn secondary">Source Filter: All Sources</button>
+			</div>
+
+			<div id="el-progress-container" class="hidden">
+				<div class="progress-bar">
+					<div class="fill" id="el-progress-bar-fill"></div>
+				</div>
+				<div id="el-progress-text">0%</div>
+			</div>
+		</div>
+
+		<!-- Match Options Dialog -->
+		<div id="el-options-modal" class="el-modal">
+			<div class="el-dialog">
+				<div class="el-dialog-hdr">
+					<h3>Match Options</h3>
+					<span id="el-options-close"
+						style="cursor:pointer; font-size:1.5rem; line-height:1; font-weight:bold; color:#64748b;">&times;</span>
+				</div>
+				<div class="el-dialog-body">
+					<div style="margin-bottom:12px; display:flex; justify-content:flex-end;">
+						<button id="el-options-toggle-all" class="btn"
+							style="background:#e2e8f0; color:#334155; padding:4px 8px; font-size:0.8rem; font-weight:500;">Select/Deselect
+							All</button>
+					</div>
+					<div class="el-option-grp">
+						<div class="el-option-grp-title">Scoring Algorithms</div>
+						<label class="el-checkbox-label"><input type="checkbox" id="chk-opt-felengi" checked>
+							Felengi-Sunter</label>
+						<label class="el-checkbox-label"><input type="checkbox" id="chk-opt-exactname" checked> Exact
+							name match</label>
+						<label class="el-checkbox-label"><input type="checkbox" id="chk-opt-nysiis" checked> NYSIIS name
+							match</label>
+						<label class="el-checkbox-label"><input type="checkbox" id="chk-opt-nickname" checked> Nickname
+							name match</label>
+						<label class="el-checkbox-label"><input type="checkbox" id="chk-opt-soundex" checked> Soundex
+							name match</label>
+						<label class="el-checkbox-label"><input type="checkbox" id="chk-opt-occupation" checked>
+							Occupation match</label>
+						<label class="el-checkbox-label"><input type="checkbox" id="chk-opt-gender" checked> Gender
+							match</label>
+						<label class="el-checkbox-label"><input type="checkbox" id="chk-opt-race" checked> Race
+							match</label>
+					</div>
+					<div class="el-option-grp">
+						<div class="el-option-grp-title">Household Boosting</div>
+						<label class="el-checkbox-label"><input type="checkbox" id="chk-opt-head" checked> Head
+							match</label>
+						<label class="el-checkbox-label"><input type="checkbox" id="chk-opt-spouse" checked> Spouse
+							match</label>
+						<label class="el-checkbox-label"><input type="checkbox" id="chk-opt-child" checked> Child
+							match</label>
+						<label class="el-checkbox-label"><input type="checkbox" id="chk-opt-parent" checked> Parent
+							match</label>
+						<label class="el-checkbox-label"><input type="checkbox" id="chk-opt-household" checked>
+							Household match</label>
+					</div>
+					<div class="el-option-grp">
+						<div class="el-option-grp-title">Birth Year Constraint</div>
+						<label class="el-radio-label"><input type="radio" name="rad-opt-by" value="exact"> Exact
+							match</label>
+						<label class="el-radio-label"><input type="radio" name="rad-opt-by" value="1"> +/- 1
+							year</label>
+						<label class="el-radio-label"><input type="radio" name="rad-opt-by" value="2"> +/- 2
+							years</label>
+						<label class="el-radio-label"><input type="radio" name="rad-opt-by" value="3"> +/- 3
+							years</label>
+						<label class="el-radio-label"><input type="radio" name="rad-opt-by" value="5"> +/- 5
+							years</label>
+						<label class="el-radio-label"><input type="radio" name="rad-opt-by" value="10"> +/- 10
+							years</label>
+						<label class="el-radio-label"><input type="radio" name="rad-opt-by" value="any" checked> Any
+							year</label>
+					</div>
+				</div>
+				<div class="el-dialog-ftr">
+					<button id="el-options-cancel" class="btn"
+						style="background:#e2e8f0; color:#334155; padding:8px 16px; font-size:0.95rem;">Cancel</button>
+					<button id="el-options-save" class="btn primary"
+						style="padding:8px 16px; font-size:0.95rem;">Apply</button>
+				</div>
+			</div>
+		</div>
+
+		<!-- Source Filter Dialog -->
+		<div id="el-sources-modal" class="el-modal">
+			<div class="el-dialog">
+				<div class="el-dialog-hdr">
+					<h3>Source Filter</h3>
+					<span id="el-sources-close" style="cursor:pointer; font-size:1.5rem; line-height:1; font-weight:bold; color:#64748b;">&times;</span>
+				</div>
+				<div class="el-dialog-body">
+					<div style="margin-bottom:12px; font-size:0.85rem; color:#64748b;">Only mentions from the selected sources will be included in matching.</div>
+					<div class="el-option-grp">
+						<div class="el-option-grp-title">Data Sources</div>
+						<label class="el-checkbox-label"><input type="checkbox" class="src-chk" value="ALB_CN_1870" checked> Census 1870</label>
+						<label class="el-checkbox-label"><input type="checkbox" class="src-chk" value="ALB_CN_1880" checked> Census 1880</label>
+						<label class="el-checkbox-label"><input type="checkbox" class="src-chk" value="ALB_FG" checked> Find a Grave</label>
+						<label class="el-checkbox-label"><input type="checkbox" class="src-chk" value="ALB_FL_1865" checked> Freedmans List</label>
+						<label class="el-checkbox-label"><input type="checkbox" class="src-chk" value="ALB_VR_1715" checked> Vital Records</label>
+						<label class="el-checkbox-label"><input type="checkbox" class="src-chk" value="ALB_FBR_1800" checked> Free Black Register</label>
+						<label class="el-checkbox-label"><input type="checkbox" class="src-chk" value="ALB_SS_1850" checked> Slave Schedule 1850</label>
+						<label class="el-checkbox-label"><input type="checkbox" class="src-chk" value="ALB_SS_1860" checked> Slave Schedule 1860</label>
+						<label class="el-checkbox-label"><input type="checkbox" class="src-chk" value="ALB_CH_1851" checked> Church Records</label>
+					</div>
+				</div>
+				<div class="el-dialog-ftr">
+					<button id="el-sources-all" class="btn" style="background:#e2e8f0; color:#334155; padding:6px 12px; font-size:0.85rem; margin-right:auto;">All</button>
+					<button id="el-sources-none" class="btn" style="background:#e2e8f0; color:#334155; padding:6px 12px; font-size:0.85rem;">None</button>
+					<button id="el-sources-cancel" class="btn" style="background:#e2e8f0; color:#334155; padding:8px 16px; font-size:0.95rem;">Cancel</button>
+					<button id="el-sources-save" class="btn primary" style="padding:8px 16px; font-size:0.95rem;">Apply</button>
+				</div>
+			</div>
+		</div>
+
+		<div id="el-context-panel" class="card hidden">
+			<div class="context-group">
+				<h4 id="el-ctx-head-top">Context Panel</h4>
+				<div id="el-context-view" class="context-box">Click a match to view context</div>
+			</div>
+		</div>
+
+		<div id="el-results-panel" class="card hidden">
+			<div class="results-header"
+				style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+				<h3 style="margin:0;">Matched Pairs</h3>
+				<div class="search-box" style="display:flex; gap:8px; align-items:center;">
+					<input type="text" id="el-inp-search" placeholder="Search..."
+						style="padding:6px; border:1px solid #ccc; border-radius:4px; font-size:0.9rem;">
+					<button id="el-btn-search" class="btn primary"
+						style="padding:6px 12px; font-size:0.9rem;">Find</button>
+				</div>
+			</div>
+
+			<div class="tabs">
+				<button class="tab-btn active" data-tab="1">Tier 1 <span id="el-cnt-1"
+						class="tab-badge">0</span></button>
+				<button class="tab-btn" data-tab="2">Tier 2 <span id="el-cnt-2" class="tab-badge">0</span></button>
+				<button class="tab-btn" data-tab="3">Tier 3 <span id="el-cnt-3" class="tab-badge">0</span></button>
+			</div>
+
+			<div id="el-tier-label" style="font-size:0.9rem; font-weight:600; color:#475569; margin-bottom:10px;"></div>
+
+			<div class="matches-list" id="el-matches-list">
+				<!-- Matches injected here -->
+			</div>
+		</div>
+
+	</div>
+
+	<script type="module" src="app.js?v=7"></script>
+</body>
+
+</html>
