@@ -24,7 +24,7 @@ export class MatchEngine
 		return keys;
 	}
 
-	CalculateScore(m1,m2,freqMaps)                                             // CALCULATE SIMILARITY SCORE
+	CalculateScore(m1,m2,freqMaps,context)                                             // CALCULATE SIMILARITY SCORE
 	{
 		let opt=this.options;                                                  // Options shortcut
 		let score=0;                                                           // Score accumulator
@@ -33,6 +33,10 @@ export class MatchEngine
 		const norm=(val)=>(val || "").toString().trim().toLowerCase();          // Lowercase helper
 
 		let f1=norm(m1.first_name); let f2=norm(m2.first_name);                // First names
+		let mf1 = m1._mf1 || (m1.norm_first_name || m1.first_name || "").toString().trim().toLowerCase();
+		let mf2 = m2._mf1 || (m2.norm_first_name || m2.first_name || "").toString().trim().toLowerCase();
+		let ml1 = m1._ml1 || (m1.nysiis_last_name || m1.last_name || "").toString().trim().toLowerCase();
+		let ml2 = m2._ml1 || (m2.nysiis_last_name || m2.last_name || "").toString().trim().toLowerCase();
 		let l1=norm(m1.last_name); let l2=norm(m2.last_name);                  // Last names
 		let n1=norm(m1.norm_first_name); let n2=norm(m2.norm_first_name);      // Normalized first
 		let full1=norm(m1.full_name); let full2=norm(m2.full_name);            // Full names
@@ -123,6 +127,106 @@ export class MatchEngine
 		if (opt.race && race1 && race2 && race1 !== race2) {
 			if ((race1 === "W" && (race2 === "B" || race2 === "M")) || (race2 === "W" && (race1 === "B" || race1 === "M"))) {
 				score-=50; details.push("Race Mismatch (B/M vs W)");           // Race penalty
+			}
+		}
+
+		// --- HOUSEHOLD / FAMILY BOOSTING ---
+		if (context) {
+			// HEAD MATCH
+			if (opt.head && m1.head && m2.head) {
+				score+=20; details.push("Both Head of Household");
+			}
+
+			// HOUSEHOLD MEMBER CROSS-MATCH
+			if (opt.household && m1.household_id && m2.household_id) {
+				let hh1 = context.householdMap.get(m1.household_id) || [];
+				let hh2 = context.householdMap.get(m2.household_id) || [];
+				// Filter out self
+				let h1 = hh1.filter(m => m.mention_id !== m1.mention_id).slice(0, 30);
+				let h2 = hh2.filter(m => m.mention_id !== m2.mention_id).slice(0, 30);
+
+				let matchCount = 0;
+				for (let mem1 of h1) {
+					for (let mem2 of h2) {
+						let mf1 = mem1._mf1;
+						let mf2 = mem2._mf1;
+						if (mf1 && mf2 && (mf1 === mf2 || jaroWinkler(mf1, mf2) > 0.85)) {
+							matchCount++;
+							break; // Count once per mem1
+						}
+					}
+				}
+				if (matchCount > 0) {
+					score += 20 * matchCount;
+					details.push(`${matchCount} Household Member Match${matchCount>1?'es':''}`);
+				}
+			}
+
+			// FAMILY MEMBER CROSS-MATCH
+			if (opt.household && m1.family_id && m2.family_id) {
+				let hh1 = context.familyMap.get(m1.family_id) || [];
+				let hh2 = context.familyMap.get(m2.family_id) || [];
+				// Filter out self AND filter out household members to avoid double counting
+				let h1 = hh1.filter(m => m.mention_id !== m1.mention_id && (!m.household_id || m.household_id !== m1.household_id)).slice(0, 30);
+				let h2 = hh2.filter(m => m.mention_id !== m2.mention_id && (!m.household_id || m.household_id !== m2.household_id)).slice(0, 30);
+
+				let matchCount = 0;
+				for (let mem1 of h1) {
+					for (let mem2 of h2) {
+						let mf1 = mem1._mf1;
+						let mf2 = mem2._mf1;
+						if (mf1 && mf2 && (mf1 === mf2 || jaroWinkler(mf1, mf2) > 0.85)) {
+							matchCount++;
+							break; // Count once per mem1
+						}
+					}
+				}
+				if (matchCount > 0) {
+					score += 20 * matchCount;
+					details.push(`${matchCount} Family Member Match${matchCount>1?'es':''}`);
+				}
+			}
+
+			// ASSERTION RELATIONSHIPS (Spouse, Child, Parent)
+			let a1 = context.assertionMap.get(m1.mention_id);
+			let a2 = context.assertionMap.get(m2.mention_id);
+
+			if (a1 && a2 && a1.length > 0 && a2.length > 0) {
+				let evaluateRelationship = (predicates, weight, label) => {
+					let matchCount = 0;
+					for (let i = 0; i < a1.length; ++i) {
+						let r1 = a1[i];
+						if (!predicates.includes(r1._pred)) continue;
+
+						for (let j = 0; j < a2.length; ++j) {
+							let r2 = a2[j];
+							if (!predicates.includes(r2._pred)) continue;
+
+							let name1 = r1._objStrNorm;
+							let name2 = r2._objStrNorm;
+
+							if (!name1 && r1.object_id) {
+								let mObj = context.mentionMap.get(r1.object_id);
+								if (mObj) name1 = mObj._mf1;
+							}
+							if (!name2 && r2.object_id) {
+								let mObj = context.mentionMap.get(r2.object_id);
+								if (mObj) name2 = mObj._mf1;
+							}
+
+							if (name1 && name2 && (name1 === name2 || jaroWinkler(name1, name2) > 0.85)) {
+								score+=weight;
+								details.push(`${label} Match`);
+								matchCount++;
+								break;
+							}
+						}
+					}
+				};
+
+				if (opt.spouse) evaluateRelationship(["spouse", "wife", "husband"], 30, "Spouse");
+				if (opt.child) evaluateRelationship(["child", "son", "daughter"], 20, "Child");
+				if (opt.parent) evaluateRelationship(["parent", "father", "mother"], 20, "Parent");
 			}
 		}
 

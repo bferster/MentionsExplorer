@@ -42,7 +42,7 @@ class App {
 			exactName: true,
 			nysiis: true,
 			nickname: true,
-			soundex: true,
+			soundex: false,
 			occupation: true,
 			gender: true,
 			race: true,
@@ -162,12 +162,11 @@ class App {
 			if (e.target === e.currentTarget) $("#el-sources-modal").hide();   // Hide if bg clicked
 		});
 
-		$("#el-sources-all").on("click", () => {                                   // SELECT ALL CLICK
-			$("#el-sources-modal .src-chk").prop("checked", true);             // Check all
-		});
-
-		$("#el-sources-none").on("click", () => {                                  // SELECT NONE CLICK
-			$("#el-sources-modal .src-chk").prop("checked", false);            // Uncheck all
+		$("#el-sources-toggle-all").on("click", () => {                           // TOGGLE ALL CLICK
+			let $chks = $("#el-sources-modal .src-chk");                          // Get checkboxes
+			let all = $chks.filter(":checked").length === $chks.length;           // All checked state
+			$chks.prop("checked", !all);                                         // Toggle checks
+			$chks.trigger("change");                                           // Propagate change
 		});
 
 		$("#el-sources-save").on("click", () => {                                  // SOURCE APPLY CLICK
@@ -207,6 +206,37 @@ class App {
 			$("#el-context-view").html(html);                                  // Set context view HTML
 		});
 
+		$(document).on("click", ".mention-id-link", (e) => {                       // ON MENTION ID CLICK
+			e.stopPropagation();                                                 // Stop event bubble
+			$(".match-item .rec").css("background-color", "");                   // Reset inner highlight
+			$(e.currentTarget).closest(".rec").css("background-color", "#dbeafe"); // Set inner highlight
+			
+			let $item = $(e.currentTarget).closest(".match-item");               // Parent item
+			let isM1 = $(e.currentTarget).closest(".rec").index() === 0;         // Check if M1 or M2
+			let id1 = $item.data("id1");                                         // ID 1
+			let id2 = $item.data("id2");                                         // ID 2
+			
+			let m = isM1 ? this.mentions.find(x => x.mention_id === id1) : this.mentions.find(x => x.mention_id === id2);
+			if (!m) return;                                                      // Check nulls
+
+			$("#el-context-panel").removeClass("hidden");                        // Show context panel
+			$("#el-ctx-head-top").text(`Context for: ${m.full_name || "Mention"}`); // Context heading
+			
+			let jsonStr = JSON.stringify(m, null, 2).replace(/\n/g, "<br>").replace(/ /g, "&nbsp;"); // Format JSON
+
+			let html = `
+				<div style="margin-bottom:12px;">
+					<strong>Narrative:</strong>
+					<p style="margin:4px 0 12px 0; font-style:italic;">${m.narrative || "(No narrative available)"}</p>
+					<strong>Raw Data:</strong>
+					<div style="font-family:monospace; font-size:0.85em; background:#f8fafc; padding:10px; border:1px solid #e2e8f0; border-radius:4px; max-height:300px; overflow-y:auto; margin-top:8px;">
+						${jsonStr}
+					</div>
+				</div>
+			`;
+			$("#el-context-view").html(html);                                    // Set context view HTML
+		});
+
 		$(document).on("click", ".tab-btn", (e) => {                               // ON TAB CLICK
 			let t = $(e.currentTarget).data("tab");                                // Get tab ID
 			this.SwitchTab(t);                                                   // Switch tab
@@ -237,7 +267,7 @@ class App {
 				"mention_id,source,source_year,county,confidence,full_name,first_name,middle_name,last_name,maiden_name,birth_year,death_year,race,gender,occupation,legal_status,is_enslaver,norm_first_name,nysiis_last_name,soundex_last_name,norm_race,norm_occupation,location_id,head,household_id,family_id,narrative,created" :
 				"*";
 			let limit = 10000;                                                   // Large chunk size
-			let cap = table == "mentions" ? 10000 : total;                           // TEST: cap mentions at 10k
+			let cap = total;                                                         // load all mentions
 			let offsets = [];                                                    // Offsets array
 			for (let i = 0; i < Math.min(total, cap); i += limit) offsets.push(i);   // Fill offsets (capped)
 
@@ -329,6 +359,36 @@ class App {
 
 		let freqMaps = buildNameFrequencies(pool);                               // Build name frequency map
 
+		this.UpdateProgress(20, "Building context maps...");                    // Step 1.5 status
+
+		let mentionMap = new Map();                                              // Mention ID map
+		let householdMap = new Map();                                            // Household ID map
+		let familyMap = new Map();                                               // Family ID map
+		
+		for (let m of this.mentions) {                                           // Loop all mentions (not just pool)
+			m._mf1 = (m.norm_first_name || m.first_name || "").toString().trim().toLowerCase(); // Cache normalized first name
+			m._ml1 = (m.nysiis_last_name || m.last_name || "").toString().trim().toLowerCase(); // Cache normalized last name
+			mentionMap.set(m.mention_id, m);
+			if (m.household_id) {
+				if (!householdMap.has(m.household_id)) householdMap.set(m.household_id, []);
+				householdMap.get(m.household_id).push(m);
+			}
+			if (m.family_id) {
+				if (!familyMap.has(m.family_id)) familyMap.set(m.family_id, []);
+				familyMap.get(m.family_id).push(m);
+			}
+		}
+
+		let assertionMap = new Map();                                            // Assertion subject_id map
+		for (let a of this.assertions) {                                         // Loop all assertions
+			a._pred = (a.predicate || "").toLowerCase();
+			a._objStrNorm = a.object_string ? a.object_string.trim().toLowerCase() : "";
+			if (!assertionMap.has(a.subject_id)) assertionMap.set(a.subject_id, []);
+			assertionMap.get(a.subject_id).push(a);
+		}
+
+		let context = { mentionMap, householdMap, familyMap, assertionMap };     // Context object
+
 		this.UpdateProgress(30, "Generating blocking keys...");                 // Step 2 status
 
 		let engine = new MatchEngine(this.matchOptions);                         // Initialize engine
@@ -340,6 +400,11 @@ class App {
 			for (let k of keys) {                                              // Map keys to mentions
 				if (!blocks.has(k)) blocks.set(k, []);
 				blocks.get(k).push(m);
+			}
+			if (i > 0 && i % 5000 === 0) {                                       // Yield occasionally
+				let pct = 30 + Math.round((i / mCount) * 20);                    // 30 to 50
+				this.UpdateProgress(pct, `Generating blocking keys...`);
+				await new Promise(r => setTimeout(r, 0));
 			}
 		}
 
@@ -359,6 +424,7 @@ class App {
 					let id1 = m1.mention_id;
 					let id2 = m2.mention_id;
 					if (id1 === id2) continue;                                 // Skip self-matches
+					if (m1.source === m2.source) continue;                     // Skip within-source matches
 					let key = id1 < id2 ? `${id1}|${id2}` : `${id2}|${id1}`;     // Unique key representation
 					if (pairs.has(key)) continue;                              // Prevent duplicate evaluations
 
@@ -366,6 +432,11 @@ class App {
 					let set2 = id1 < id2 ? m2 : m1;
 					pairs.set(key, { m1: set1, m2: set2 });                          // Add candidate pair
 				}
+			}
+			if (b > 0 && b % 1000 === 0) {                                       // Yield occasionally
+				let pct = 50 + Math.round((b / bCount) * 20);                    // 50 to 70
+				this.UpdateProgress(pct, `Generating candidate pairs...`);
+				await new Promise(r => setTimeout(r, 0));
 			}
 		}
 
@@ -380,13 +451,19 @@ class App {
 
 		for (let c = 0; c < cCount; ++c) {                                           // Loop candidates
 			let pair = candidateList[c];                                         // Current pair
-			let res = engine.CalculateScore(pair.m1, pair.m2, freqMaps);           // Calculate score
+			let res = engine.CalculateScore(pair.m1, pair.m2, freqMaps, context);  // Calculate score
 			if (res.score >= 130) {                                              // Tier 1: name + birth year
 				this.tier1.push({ m1: pair.m1, m2: pair.m2, score: res.score, details: res.details });
 			} else if (res.score >= 80) {                                        // Tier 2: strong name match
 				this.tier2.push({ m1: pair.m1, m2: pair.m2, score: res.score, details: res.details });
 			} else if (res.score >= 50) {                                        // Tier 3: possible match
 				this.tier3.push({ m1: pair.m1, m2: pair.m2, score: res.score, details: res.details });
+			}
+
+			if (c > 0 && c % 5000 === 0) {                                       // Yield occasionally
+				let pct = 70 + Math.round((c / cCount) * 20);                    // 70 to 90
+				this.UpdateProgress(pct, `Scoring candidate pairs...`);
+				await new Promise(r => setTimeout(r, 0));
 			}
 		}
 
@@ -419,7 +496,7 @@ class App {
 		this.RenderResults();                                                    // Render results for tab
 	}
 
-	RenderResults()                                                            // RENDER RESULTS LIST
+	async RenderResults()                                                            // RENDER RESULTS LIST
 	{
 		let $list = $("#el-matches-list");                                       // Target list container
 		$list.empty();                                                         // Reset results list
@@ -433,7 +510,10 @@ class App {
 			return;
 		}
 
-		let html = "";                                                           // HTML accumulator
+		$("#el-progress-container").removeClass("hidden");                     // Show progress
+		this.UpdateProgress(0, "Rendering matches...");                        // Init progress
+
+		let htmlArray = [];                                                      // HTML accumulator array
 		let len = results.length;                                                // Render all rows
 		for (let i = 0; i < len; ++i) {                                              // Render each item
 			let m = results[i];                                                  // Current match record
@@ -449,7 +529,7 @@ class App {
 				return `<span class="ev-tag${ext}">${d}</span>`;               // Return tag element
 			}).join("");
 
-			html += `
+			htmlArray.push(`
 				<div class="match-item" data-id1="${m.m1.mention_id}" data-id2="${m.m2.mention_id}">
 					<div class="match-header">
 						<span class="badge ${cls}" style="font-size:1.1em;">${m.score}</span>
@@ -457,13 +537,13 @@ class App {
 					</div>
 					<div class="match-grid">
 						<div class="rec">
-							<span>Mention 1 (${m.m1.mention_id.substring(0, 8)})</span>
+							<span class="mention-id-link el-clickable" style="text-decoration:underline;">Mention 1 (${m.m1.mention_id.substring(0, 8)})</span>
 							<strong>${m.m1.full_name}</strong>
 							<span>Born: ${m.m1.birth_year || "Unknown"} | County: ${m.m1.county || "Unknown"} | ${m.m1.race || "U"}/${m.m1.gender || "U"}</span>
 							<span>Occ: ${m.m1.occupation || "Unknown"}</span>
 						</div>
 						<div class="rec">
-							<span>Mention 2 (${m.m2.mention_id.substring(0, 8)})</span>
+							<span class="mention-id-link el-clickable" style="text-decoration:underline;">Mention 2 (${m.m2.mention_id.substring(0, 8)})</span>
 							<strong>${m.m2.full_name}</strong>
 							<span>Born: ${m.m2.birth_year || "Unknown"} | County: ${m.m2.county || "Unknown"} | ${m.m2.race || "U"}/${m.m2.gender || "U"}</span>
 							<span>Occ: ${m.m2.occupation || "Unknown"}</span>
@@ -473,12 +553,23 @@ class App {
 						${tagsHtml}
 					</div>
 				</div>
-			`;
+			`);
+
+			if (i > 0 && i % 500 === 0) {
+				let pct = Math.round((i / len) * 100);                           // Calc percent
+				this.UpdateProgress(pct, `Rendering matches...`);                // Update UI
+				$list[0].insertAdjacentHTML('beforeend', htmlArray.join(""));    // PROGRESSIVE RENDER
+				htmlArray = [];                                                  // Clear buffer
+				await new Promise(r => setTimeout(r, 0));                        // Yield to main thread
+			}
 		}
 
-
-
-		$list.html(html);                                                      // Set list HTML
+		if (htmlArray.length > 0) {
+			$list[0].insertAdjacentHTML('beforeend', htmlArray.join(""));      // Render remaining
+		}
+		
+		this.UpdateProgress(100, "Done.");                                     // Final render step
+		setTimeout(() => $("#el-progress-container").addClass("hidden"), 1000); // Hide progress
 	}
 
 	FindNext()                                                                 // SEARCH TAB RESULTS
@@ -548,7 +639,8 @@ var app = null;                                                                 
 
 $(document).ready(() => {                                                        // DOCUMENT READY
 	app = new App();                                                             // Init new instance
+	
+	// Automatically load mentions and assertions
+	$("#el-st-mentions").click();
+	$("#el-st-assertions").click();
 });
-
-
-
